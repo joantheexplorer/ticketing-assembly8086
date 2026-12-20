@@ -29,7 +29,7 @@ ENDM
     NAME_LEN    EQU 16              ; bytes reserved per passenger name
     ID_MIN      EQU 1001            ; lowest valid Ticket ID
     ID_MAX      EQU 9999            ; highest valid Ticket ID
-    MF_PAGE     EQU 12              ; manifest rows per screen page
+    MF_PAGE     EQU 9               ; manifest rows per screen page
 
     ;------------------------- main data structures ---------------------------
     SEAT_TICKETS   DW 20 DUP(0)     ; Ticket ID per seat (0 = [O] vacant, <>0 = [X])
@@ -52,6 +52,8 @@ ENDM
     cur_fare  DW 0                  ; fare being processed
     page_cnt  DB 0                  ; rows printed on the current manifest page
     shown_cnt DW 0                  ; total manifest rows printed
+    reg_cnt   DW 0                  ; active Regular ticket count (Tier 1)
+    disc_cnt  DW 0                  ; active Student/Senior ticket count (Tier 2)
     inbuf     DB 40, 0, 41 DUP(0)   ; DOS buffered-input block (max 39 chars)
     name_tmp  DB 16 DUP('$')        ; validated name waiting to be stored
 
@@ -139,6 +141,10 @@ ENDM
     MF_MORE     DB ' -- Press any key for the next page --$'
     MF_SUM1     DB ' Reserved Seats    : $'
     MF_SUM2     DB ' Occupancy         : $'
+    MF_SUM_REG  DB ' Regular Tickets   : $'
+    MF_SUM_DSC  DB ' Discount Tickets  : $'
+    MF_SUM_OFF  DB ' Total Discounts   : PHP $'
+    MF_SUM_GRS  DB ' Gross Revenue     : PHP $'
     MF_SUM3     DB ' Total Net Revenue : PHP $'
     MF_OF20     DB ' / 20',13,10,'$'
     MSG_PCT     DB '%',13,10,'$'
@@ -1110,6 +1116,8 @@ DO_MANIFEST PROC
     mov  shown_cnt, ax
     mov  cur_idx, ax            ; cur_idx = loop variable 0..19
     mov  page_cnt, al
+    mov  reg_cnt, ax
+    mov  disc_cnt, ax
     mov  ax, RESERVED_COUNT
     or   ax, ax
     jnz  mf_scan
@@ -1121,6 +1129,17 @@ mf_scan:
     mov  ax, SEAT_TICKETS[bx]
     or   ax, ax
     jz   mf_next                ; vacant seat -> skip
+    mov  bx, cur_idx
+    mov  al, SEAT_TIER[bx]
+    cmp  al, 1
+    jne  mf_chk_dsc
+    inc  reg_cnt
+    jmp  mf_show_row
+mf_chk_dsc:
+    cmp  al, 2
+    jne  mf_show_row
+    inc  disc_cnt
+mf_show_row:
     call PRINT_MANIFEST_ROW
     inc  shown_cnt
     inc  page_cnt
@@ -1143,6 +1162,29 @@ mf_summary:
     div  bx                     ; AX = percentage
     call PRINT_UINT
     SHOW MSG_PCT
+    SHOW MF_SUM_REG
+    mov  ax, reg_cnt
+    call PRINT_UINT
+    call NEWLINE
+    SHOW MF_SUM_DSC
+    mov  ax, disc_cnt
+    call PRINT_UINT
+    call NEWLINE
+    SHOW MF_SUM_OFF             ; Total Discounts = disc_cnt * (BASE_PRICE / 4)
+    mov  ax, BASE_PRICE
+    mov  dx, ax
+    mov  cl, 2
+    shr  dx, cl                 ; DX = BASE_PRICE / 4 (discount per ticket)
+    mov  ax, disc_cnt
+    mul  dx                     ; DX:AX = disc_cnt * (BASE_PRICE / 4)
+    call PRINT_UINT
+    call NEWLINE
+    SHOW MF_SUM_GRS             ; Gross Revenue = RESERVED_COUNT * BASE_PRICE
+    mov  ax, RESERVED_COUNT
+    mov  bx, BASE_PRICE
+    mul  bx                     ; DX:AX = RESERVED_COUNT * BASE_PRICE
+    call PRINT_UINT
+    call NEWLINE
     SHOW MF_SUM3
     mov  ax, TOTAL_REVENUE
     call PRINT_UINT
