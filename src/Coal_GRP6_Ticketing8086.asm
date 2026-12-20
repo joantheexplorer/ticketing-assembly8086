@@ -282,6 +282,14 @@ WAIT_KEY PROC
     SHOW MSG_PAUSE
     mov  ah, 07h                ; read a key, no echo
     int  21h
+    cmp  al, 0                  ; extended key prefix (F1-F10, arrows, etc.)?
+    je   wk_flush
+    cmp  al, 0E0h               ; extended key prefix (E0h)?
+    jne  wk_done
+wk_flush:
+    mov  ah, 07h                ; consume and discard second scan-code byte
+    int  21h
+wk_done:
     pop  ax
     ret
 WAIT_KEY ENDP
@@ -1079,6 +1087,14 @@ MANIFEST_PAGE_CHECK PROC        ; after a full page, pause and start a new one
     SHOW MF_MORE
     mov  ah, 07h                ; read a key, no echo
     int  21h                    ; wait for a key
+    cmp  al, 0                  ; extended key prefix (F1-F10, arrows, etc.)?
+    je   mp_flush
+    cmp  al, 0E0h               ; extended key prefix (E0h)?
+    jne  mp_after_key
+mp_flush:
+    mov  ah, 07h                ; consume and discard second scan-code byte
+    int  21h
+mp_after_key:
     call MANIFEST_BANNER        ; fresh screen with the header again
     mov  page_cnt, 0
 mp_done:
