@@ -65,7 +65,7 @@ ENDM
                 DB ' [4] Search Reservation by Ticket ID',13,10
                 DB ' [5] View Daily Manifest & Summary',13,10
                 DB ' [6] Exit Program',13,10,'$'
-    MSG_CHOICE  DB ' Enter Choice: $'
+    MSG_CHOICE  DB 'Enter Choice: $'
 
     MAP_TITLE   DB '        SCREEN / COACH SEAT MAP',13,10,'$'
     RES_TITLE   DB '       RESERVE SEAT & ISSUE TICKET',13,10,'$'
@@ -1037,9 +1037,9 @@ DO_SEARCH ENDP
 ;------------------------------------------------------------------------------
 MANIFEST_BANNER PROC            ; banner + column header (repeated on each page)
     call CLEAR_SCREEN
-    SHOW LINE_EQ
+    SHOW MF_EQ
     SHOW MAN_TITLE
-    SHOW LINE_EQ
+    SHOW MF_EQ
     SHOW MF_HDR
     SHOW MF_DASH
     ret
