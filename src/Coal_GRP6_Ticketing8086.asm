@@ -1,5 +1,5 @@
 ;==============================================================================
-;  PROJECT  : CINEMA / BUS SEAT RESERVATION & TICKETING SYSTEM
+;  PROJECT  : BUS SEAT RESERVATION & TICKETING SYSTEM
 ;  PLATFORM : emu8086  
 ;  AUTHOR   : Silva, Castillejo, Aviles -  BSCS 3-1N, PUP
 ;==============================================================================
@@ -25,7 +25,7 @@ ENDM
     ROWS_N      EQU 4               ; rows A..D
     COLS_N      EQU 5               ; columns 1..5
     SEATS_N     EQU 20              ; ROWS_N * COLS_N
-    BASE_PRICE  EQU 400             ; regular fare (change to 300 / 500 if needed)
+    BASE_PRICE  EQU 400             ; regular ticket fare (PHP)
     NAME_LEN    EQU 16              ; bytes reserved per passenger name
     ID_MIN      EQU 1001            ; lowest valid Ticket ID
     ID_MAX      EQU 9999            ; highest valid Ticket ID
@@ -69,7 +69,7 @@ ENDM
                 DB ' [6] Exit Program',13,10,'$'
     MSG_CHOICE  DB 'Enter Choice: $'
 
-    MAP_TITLE   DB '        SCREEN / COACH SEAT MAP',13,10,'$'
+    MAP_TITLE   DB '          COACH SEAT MAP',13,10,'$'
     RES_TITLE   DB '       RESERVE SEAT & ISSUE TICKET',13,10,'$'
     CAN_TITLE   DB '       CANCEL RESERVATION & REFUND',13,10,'$'
     SRC_TITLE   DB '     SEARCH RESERVATION BY TICKET ID',13,10,'$'
@@ -297,12 +297,12 @@ WAIT_KEY PROC
     SHOW MSG_PAUSE
     mov  ah, 07h                ; read a key, no echo
     int  21h
-    cmp  al, 0                  ; extended key prefix (F1-F10, arrows, etc.)?
+    cmp  al, 0                  ; discard 2nd byte if extended key
     je   wk_flush
-    cmp  al, 0E0h               ; extended key prefix (E0h)?
+    cmp  al, 0E0h
     jne  wk_done
 wk_flush:
-    mov  ah, 07h                ; consume and discard second scan-code byte
+    mov  ah, 07h
     int  21h
 wk_done:
     pop  ax
@@ -526,9 +526,7 @@ pa_done:
     ret
 PARSE_UINT ENDP
 
-;---- INPUT_NUM : prompt + read + validate a number --------------------------
-;      IN : DX = prompt offset,  num_min / num_max = inclusive valid range
-;      OUT: AX = valid number.  Loops (printing the error) until it is valid.
+; INPUT_NUM: DX = prompt, num_min..num_max = range, err_msg = error string, returns AX
 INPUT_NUM PROC
     push bx
     push dx
@@ -965,12 +963,12 @@ DO_CANCEL PROC
     SHOW CAN_TITLE
     SHOW LINE_EQ
 
-    cmp  RESERVED_COUNT, 0      ; ---- A) early exit when nothing is booked ----
+    cmp  RESERVED_COUNT, 0      ; check if any reservations exist
     jne  cn_has_res
     SHOW ERR_NO_RES
     ret
 cn_has_res:
-    mov  num_min, 1             ; ---- B) cancel mode: [1] ID / [2] Seat ----
+    mov  num_min, 1             ; choose cancel mode: 1=ID, 2=Seat
     mov  num_max, 2
     mov  err_msg, offset ERR_CAN_MODE
     mov  dx, offset MSG_CAN_MODE
@@ -1023,7 +1021,7 @@ cn_by_seat:                     ; ---- mode 2: cancel by Seat (Row/Col) ----
 cn_seat_ok:
     mov  cur_id, ax             ; save Ticket ID for confirmation message
 
-cn_found:                       ; ---- C) display found reservation ----
+cn_found:                       ; display found reservation
     mov  bx, cur_idx
     shl  bx, 1                  ; BX = Index * 2
 
@@ -1039,12 +1037,12 @@ cn_found:                       ; ---- C) display found reservation ----
     call PRINT_UINT
     call NEWLINE
 
-cn_confirm:                     ; ---- D) Y/N confirmation ----
+cn_confirm:                     ; confirm cancellation
     SHOW MSG_CONFIRM
     call READ_LINE
     mov  si, offset inbuf
     cmp  byte ptr [si+1], 1
-    jne  cn_yn_bad              ; must be exactly ONE character
+    jne  cn_yn_bad              ; require 1 character
     mov  al, [si+2]
     cmp  al, 'a'
     jb   cn_yn_chk
@@ -1122,7 +1120,7 @@ sr_found:
 DO_SEARCH ENDP
 
 ;------------------------------------------------------------------------------
-;  [5] DO_MANIFEST : table of all reserved seats + occupancy % + net revenue
+; [5] DO_MANIFEST: displays reserved seats and daily sales summary
 ;------------------------------------------------------------------------------
 MANIFEST_BANNER PROC            ; banner + column header (repeated on each page)
     call CLEAR_SCREEN
@@ -1178,12 +1176,12 @@ MANIFEST_PAGE_CHECK PROC        ; after a full page, pause and start a new one
     SHOW MF_MORE
     mov  ah, 07h                ; read a key, no echo
     int  21h                    ; wait for a key
-    cmp  al, 0                  ; extended key prefix (F1-F10, arrows, etc.)?
+    cmp  al, 0                  ; discard 2nd byte if extended key
     je   mp_flush
-    cmp  al, 0E0h               ; extended key prefix (E0h)?
+    cmp  al, 0E0h
     jne  mp_after_key
 mp_flush:
-    mov  ah, 07h                ; consume and discard second scan-code byte
+    mov  ah, 07h
     int  21h
 mp_after_key:
     call MANIFEST_BANNER        ; fresh screen with the header again
