@@ -91,8 +91,8 @@ ENDM
     MSG_ID      DB 'Enter Ticket ID (1001-9999): $'
     MSG_CAN_ID  DB 'Enter Ticket ID to Cancel (1001-9999): $'
     MSG_NAME    DB 'Enter Passenger Name (Max 16 chars): $'
-    MSG_TIER_A  DB 'Ticket Tier: 1 = Regular ($'
-    MSG_TIER_B  DB '), 2 = Student/Senior (25% OFF = $'
+    MSG_TIER_A  DB 'Ticket Tier: 1 = Regular (PHP $'
+    MSG_TIER_B  DB '), 2 = Student/Senior (25% OFF = PHP $'
     MSG_TIER_C  DB ')',13,10,'$'
     MSG_TIER    DB 'Select Ticket Tier [1-2]: $'
 
@@ -114,9 +114,9 @@ ENDM
     OK_RES_B     DB ' reserved successfully.',13,10,'$'
     MSG_FOUND_A  DB 'Found: $'
     MSG_FOUND_B  DB ' | Seat: $'
-    MSG_FOUND_C  DB ' | Fare Paid: $'
+    MSG_FOUND_C  DB ' | Fare Paid: PHP $'
     OK_CAN_A     DB '[OK] Reservation $'
-    OK_CAN_B     DB ' cancelled. Refunded: $'
+    OK_CAN_B     DB ' cancelled. Refunded: PHP $'
     OK_CAN_C     DB '. Seat $'
     OK_CAN_D     DB ' is now [O].',13,10,'$'
 
@@ -126,7 +126,8 @@ ENDM
     LBL_SEAT    DB 'Assigned Seat  : Row $'
     LBL_SEAT2   DB ' - Seat $'
     LBL_TIER    DB 'Ticket Tier    : $'
-    LBL_PAID    DB 'AMOUNT PAID    : $'
+    LBL_PAID    DB 'AMOUNT PAID    : PHP $'
+    LBL_PHP     DB 'PHP $'
     TIER1_TXT   DB 'Regular$'
     TIER2_TXT   DB 'Student/Senior (25% OFF)$'
 
@@ -138,7 +139,7 @@ ENDM
     MF_MORE     DB ' -- Press any key for the next page --$'
     MF_SUM1     DB ' Reserved Seats    : $'
     MF_SUM2     DB ' Occupancy         : $'
-    MF_SUM3     DB ' Total Net Revenue : $'
+    MF_SUM3     DB ' Total Net Revenue : PHP $'
     MF_OF20     DB ' / 20',13,10,'$'
     MSG_PCT     DB '%',13,10,'$'
 
@@ -1065,6 +1066,7 @@ PRINT_MANIFEST_ROW PROC         ; prints the row for seat cur_idx
     call PRINT_NAME_PAD         ; name padded to 16
     mov  cx, 2
     call SPACES
+    SHOW LBL_PHP                ; "PHP "
     mov  bx, cur_idx
     shl  bx, 1
     mov  ax, SEAT_FARE[bx]
