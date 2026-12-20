@@ -43,6 +43,7 @@ ENDM
     ;---------------------------- working variables ---------------------------
     num_min    DW 0                  ; lower bound for INPUT_NUM
     num_max    DW 0                  ; upper bound for INPUT_NUM
+    err_msg    DW 0                  ; error message offset for validators
     cur_row   DB 0                  ; chosen row    0..3
     cur_col   DB 0                  ; chosen column 0..4
     cur_idx   DW 0                  ; row-major Index 0..19
@@ -96,12 +97,19 @@ ENDM
     MSG_TIER    DB 'Select Ticket Tier [1-2]: $'
 
     ;------------------------ error / status messages -------------------------
-    MSG_INVALID  DB 'Invalid input please try again',13,10,'$'
-    ERR_SOLDOUT  DB '[ERR] SOLD OUT. All 20 seats are already reserved.',13,10,'$'
+    ERR_MENU     DB '[ERR] Invalid choice. Enter a number from 1 to 6 only.',13,10,'$'
+    ERR_ROW      DB '[ERR] Invalid row letter. Enter A, B, C, or D only.',13,10,'$'
+    ERR_COL      DB '[ERR] Invalid column. Enter a number from 1 to 5 only.',13,10,'$'
+    ERR_ID       DB '[ERR] Invalid Ticket ID. Enter 4 digits (1001-9999), no leading zeros.',13,10,'$'
+    ERR_TIER     DB '[ERR] Invalid tier. Enter 1 (Regular) or 2 (Student/Senior) only.',13,10,'$'
+    ERR_NAME_EMP DB '[ERR] Name cannot be empty. Enter 1 to 16 characters.',13,10,'$'
+    ERR_NAME_LEN DB '[ERR] Name is too long. Maximum is 16 characters.',13,10,'$'
+    ERR_NAME_CHR DB "[ERR] Invalid name. Start with a letter; use letters, space, '.', '-', or ''' only.",13,10,'$'
+    ERR_SOLDOUT  DB '[ERR] All 20 seats are reserved (sold out). Cancel a reservation first.',13,10,'$'
     ERR_TAKEN_A  DB '[ERR] Seat $'
-    ERR_TAKEN_B  DB ' is already reserved. Double-booking is not allowed.',13,10,'$'
-    ERR_DUPID    DB '[ERR] Ticket ID already in use. Enter a different ID.',13,10,'$'
-    ERR_NOTFOUND DB '[ERR] Ticket ID not found.',13,10,'$'
+    ERR_TAKEN_B  DB ' is already reserved. Please choose a vacant [O] seat.',13,10,'$'
+    ERR_DUPID    DB '[ERR] Ticket ID already in use. Enter a different ID (1001-9999).',13,10,'$'
+    ERR_NOTFOUND DB '[ERR] Ticket ID not found. Check Option [5] Daily Manifest and try again.',13,10,'$'
     OK_RES_A     DB '[OK] Seat $'
     OK_RES_B     DB ' reserved successfully.',13,10,'$'
     MSG_FOUND_A  DB 'Found: $'
@@ -157,6 +165,7 @@ menu_loop:
     call SHOW_MENU
     mov  num_min, 1              ; valid menu choices are 1..6
     mov  num_max, 6
+    mov  err_msg, offset ERR_MENU
     mov  dx, offset MSG_CHOICE
     call INPUT_NUM              ; AX = 1..6 (re-prompts until valid)
 
@@ -515,7 +524,10 @@ num_retry:
     pop  bx
     ret
 num_bad:
-    SHOW MSG_INVALID            ; "Invalid input please try again"
+    push dx
+    mov  dx, err_msg
+    call PRINT_STR
+    pop  dx
     jmp  num_retry               ; ask again
 INPUT_NUM ENDP
 
@@ -542,7 +554,7 @@ ir_conv:
     pop  si
     ret
 ir_bad:
-    SHOW MSG_INVALID
+    SHOW ERR_ROW
     jmp  ir_retry
 INPUT_ROW ENDP
 
@@ -558,7 +570,10 @@ nm_retry:
     call READ_LINE
     call CHECK_NAME             ; CF = 1 -> invalid
     jnc  nm_valid
-    SHOW MSG_INVALID
+    push dx
+    mov  dx, err_msg
+    call PRINT_STR
+    pop  dx
     jmp  nm_retry
 nm_valid:
     mov  di, offset name_tmp    ; blank the temp slot with '$'
@@ -587,16 +602,16 @@ CHECK_NAME PROC
     mov  cl, [si+1]
     xor  ch, ch                 ; CX = length typed
     cmp  cx, 0
-    je   ck_bad                 ; empty
+    je   ck_emp                 ; empty
     cmp  cx, NAME_LEN
-    ja   ck_bad                 ; longer than 16
+    ja   ck_len                 ; longer than 16
     add  si, 2
     mov  al, [si]
     or   al, 20h                ; fold A-Z onto a-z
     cmp  al, 'a'
-    jb   ck_bad                 ; first char must be a letter
+    jb   ck_chr                 ; first char must be a letter
     cmp  al, 'z'
-    ja   ck_bad
+    ja   ck_chr
 ck_scan:
     mov  al, [si]
     cmp  al, ' '
@@ -609,14 +624,22 @@ ck_scan:
     je   ck_next
     or   al, 20h                ; letters only from here on
     cmp  al, 'a'
-    jb   ck_bad                 ; digits, symbols, control chars -> invalid
+    jb   ck_chr                 ; digits, symbols, control chars -> invalid
     cmp  al, 'z'
-    ja   ck_bad
+    ja   ck_chr
 ck_next:
     inc  si
     loop ck_scan
     clc                         ; all characters acceptable
     jmp  ck_done
+ck_emp:
+    mov  err_msg, offset ERR_NAME_EMP
+    jmp  ck_bad
+ck_len:
+    mov  err_msg, offset ERR_NAME_LEN
+    jmp  ck_bad
+ck_chr:
+    mov  err_msg, offset ERR_NAME_CHR
 ck_bad:
     stc
 ck_done:
@@ -821,6 +844,7 @@ rs_room:
     mov  cur_row, al
     mov  num_min, 1              ; ---- 3) column 1..5 ----
     mov  num_max, COLS_N
+    mov  err_msg, offset ERR_COL
     mov  dx, offset MSG_COL
     call INPUT_NUM              ; AX = 1..5
     dec  al                     ; AL = 0..4 (0-based column)
@@ -847,6 +871,7 @@ rs_free:
 rs_ask_id:                      ; ---- 6) Ticket ID 1001-9999, must be unique ----
     mov  num_min, ID_MIN
     mov  num_max, ID_MAX
+    mov  err_msg, offset ERR_ID
     mov  dx, offset MSG_ID
     call INPUT_NUM
     mov  cur_id, ax
@@ -868,6 +893,7 @@ rs_id_ok:
     SHOW MSG_TIER_C
     mov  num_min, 1
     mov  num_max, 2
+    mov  err_msg, offset ERR_TIER
     mov  dx, offset MSG_TIER
     call INPUT_NUM
     mov  cur_tier, al
@@ -917,6 +943,7 @@ DO_CANCEL PROC
     SHOW LINE_EQ
     mov  num_min, ID_MIN
     mov  num_max, ID_MAX
+    mov  err_msg, offset ERR_ID
     mov  dx, offset MSG_CAN_ID
     call INPUT_NUM
     mov  cur_id, ax
@@ -979,6 +1006,7 @@ DO_SEARCH PROC
     SHOW LINE_EQ
     mov  num_min, ID_MIN
     mov  num_max, ID_MAX
+    mov  err_msg, offset ERR_ID
     mov  dx, offset MSG_ID
     call INPUT_NUM
     call FIND_TICKET
