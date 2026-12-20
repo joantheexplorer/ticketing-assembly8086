@@ -91,7 +91,9 @@ ENDM
     MSG_ROW     DB 'Enter Row Letter (A-D): $'
     MSG_COL     DB 'Enter Seat Column (1-5): $'
     MSG_ID      DB 'Enter Ticket ID (1001-9999): $'
-    MSG_CAN_ID  DB 'Enter Ticket ID to Cancel (1001-9999): $'
+    MSG_CAN_ID   DB 'Enter Ticket ID to Cancel (1001-9999): $'
+    MSG_CAN_MODE DB 'Cancel by: [1] Ticket ID  [2] Seat (Row/Col)',13,10,'Enter Choice [1-2]: $'
+    MSG_CONFIRM  DB 'Confirm cancel? (Y/N): $'
     MSG_NAME    DB 'Enter Passenger Name (Max 16 chars): $'
     MSG_TIER_A  DB 'Ticket Tier: 1 = Regular (PHP $'
     MSG_TIER_B  DB '), 2 = Student/Senior (25% OFF = PHP $'
@@ -112,6 +114,12 @@ ENDM
     ERR_TAKEN_B  DB ' is already reserved. Please choose a vacant [O] seat.',13,10,'$'
     ERR_DUPID    DB '[ERR] Ticket ID already in use. Enter a different ID (1001-9999).',13,10,'$'
     ERR_NOTFOUND DB '[ERR] Ticket ID not found. Check Option [5] Daily Manifest and try again.',13,10,'$'
+    ERR_NO_RES   DB '[ERR] No active reservations to cancel.',13,10,'$'
+    ERR_CAN_MODE DB '[ERR] Invalid choice. Enter 1 (Ticket ID) or 2 (Seat) only.',13,10,'$'
+    ERR_VACANT_A DB '[ERR] Seat $'
+    ERR_VACANT_B DB ' is already vacant [O]. Nothing to cancel.',13,10,'$'
+    ERR_YN       DB '[ERR] Invalid input. Enter Y or N only.',13,10,'$'
+    MSG_ABORTED  DB '[OK] Cancellation aborted. Reservation kept.',13,10,'$'
     OK_RES_A     DB '[OK] Seat $'
     OK_RES_B     DB ' reserved successfully.',13,10,'$'
     MSG_FOUND_A  DB 'Found: $'
@@ -949,29 +957,77 @@ rs_id_ok:
 DO_RESERVE ENDP
 
 ;------------------------------------------------------------------------------
-;  [3] DO_CANCEL : cancel a reservation by Ticket ID and refund the fare
+;  [3] DO_CANCEL : cancel a reservation (by Ticket ID or Seat) and refund fare
 ;------------------------------------------------------------------------------
 DO_CANCEL PROC
     call CLEAR_SCREEN
     SHOW LINE_EQ
     SHOW CAN_TITLE
     SHOW LINE_EQ
-    mov  num_min, ID_MIN
+
+    cmp  RESERVED_COUNT, 0      ; ---- A) early exit when nothing is booked ----
+    jne  cn_has_res
+    SHOW ERR_NO_RES
+    ret
+cn_has_res:
+    mov  num_min, 1             ; ---- B) cancel mode: [1] ID / [2] Seat ----
+    mov  num_max, 2
+    mov  err_msg, offset ERR_CAN_MODE
+    mov  dx, offset MSG_CAN_MODE
+    call INPUT_NUM              ; AX = 1 or 2
+    cmp  ax, 1
+    jne  cn_by_seat
+
+    mov  num_min, ID_MIN        ; ---- mode 1: cancel by Ticket ID ----
     mov  num_max, ID_MAX
     mov  err_msg, offset ERR_ID
     mov  dx, offset MSG_CAN_ID
     call INPUT_NUM
     mov  cur_id, ax
     call FIND_TICKET            ; CF = 0 -> DI = Index
-    jnc  cn_found
+    jnc  cn_id_ok
     SHOW ERR_NOTFOUND
     ret
-cn_found:
+cn_id_ok:
     mov  cur_idx, di
-    mov  bx, di
+    jmp  cn_found
+
+cn_by_seat:                     ; ---- mode 2: cancel by Seat (Row/Col) ----
+    call INPUT_ROW              ; AL = 0..3
+    mov  cur_row, al
+    mov  num_min, 1
+    mov  num_max, COLS_N
+    mov  err_msg, offset ERR_COL
+    mov  dx, offset MSG_COL
+    call INPUT_NUM              ; AX = 1..5
+    dec  al                     ; AL = 0..4 (0-based column)
+    mov  cur_col, al
+
+    mov  al, cur_row            ; Index = (Row * 5) + Col
+    mov  bl, COLS_N
+    mul  bl                     ; AX = Row * 5
+    add  al, cur_col            ; + Col (max 19: no carry into AH)
+    xor  ah, ah
+    mov  cur_idx, ax
+
+    mov  bx, ax
+    shl  bx, 1                  ; BX = Index * 2
+    mov  ax, SEAT_TICKETS[bx]
+    or   ax, ax                 ; 0 = vacant
+    jnz  cn_seat_ok
+    SHOW ERR_VACANT_A
+    mov  ax, cur_idx
+    call PRINT_SEAT_CODE
+    SHOW ERR_VACANT_B
+    ret
+cn_seat_ok:
+    mov  cur_id, ax             ; save Ticket ID for confirmation message
+
+cn_found:                       ; ---- C) display found reservation ----
+    mov  bx, cur_idx
     shl  bx, 1                  ; BX = Index * 2
 
-    SHOW MSG_FOUND_A            ; "Found: <name> | Seat: B3 | Fare Paid: 400"
+    SHOW MSG_FOUND_A            ; "Found: <name> | Seat: B3 | Fare Paid: PHP 400"
     call NAME_PTR
     call PRINT_NAME
     SHOW MSG_FOUND_B
@@ -983,6 +1039,33 @@ cn_found:
     call PRINT_UINT
     call NEWLINE
 
+cn_confirm:                     ; ---- D) Y/N confirmation ----
+    SHOW MSG_CONFIRM
+    call READ_LINE
+    mov  si, offset inbuf
+    cmp  byte ptr [si+1], 1
+    jne  cn_yn_bad              ; must be exactly ONE character
+    mov  al, [si+2]
+    cmp  al, 'a'
+    jb   cn_yn_chk
+    cmp  al, 'z'
+    ja   cn_yn_chk
+    sub  al, 20h                ; lowercase -> uppercase
+cn_yn_chk:
+    cmp  al, 'Y'
+    je   cn_do_cancel
+    cmp  al, 'N'
+    je   cn_abort
+cn_yn_bad:
+    SHOW ERR_YN
+    jmp  cn_confirm
+cn_abort:
+    SHOW MSG_ABORTED
+    ret
+
+cn_do_cancel:
+    mov  bx, cur_idx            ; BX = Index * 2
+    shl  bx, 1
     mov  ax, cur_fare
     sub  TOTAL_REVENUE, ax      ; deduct the refunded fare
     xor  ax, ax
