@@ -1,5 +1,5 @@
 ;==============================================================================
-;  PROJECT  : CINEMA / BUS SEAT RESERVATION & TICKETING SYSTEM
+;  PROJECT  : BUS SEAT RESERVATION & TICKETING SYSTEM
 ;  PLATFORM : emu8086  
 ;  AUTHOR   : Silva, Castillejo, Aviles -  BSCS 3-1N, PUP
 ;==============================================================================
@@ -25,11 +25,11 @@ ENDM
     ROWS_N      EQU 4               ; rows A..D
     COLS_N      EQU 5               ; columns 1..5
     SEATS_N     EQU 20              ; ROWS_N * COLS_N
-    BASE_PRICE  EQU 400             ; regular fare (change to 300 / 500 if needed)
+    BASE_PRICE  EQU 400             ; regular ticket fare (PHP)
     NAME_LEN    EQU 16              ; bytes reserved per passenger name
     ID_MIN      EQU 1001            ; lowest valid Ticket ID
     ID_MAX      EQU 9999            ; highest valid Ticket ID
-    MF_PAGE     EQU 12              ; manifest rows per screen page
+    MF_PAGE     EQU 9               ; manifest rows per screen page
 
     ;------------------------- main data structures ---------------------------
     SEAT_TICKETS   DW 20 DUP(0)     ; Ticket ID per seat (0 = [O] vacant, <>0 = [X])
@@ -43,6 +43,7 @@ ENDM
     ;---------------------------- working variables ---------------------------
     num_min    DW 0                  ; lower bound for INPUT_NUM
     num_max    DW 0                  ; upper bound for INPUT_NUM
+    err_msg    DW 0                  ; error message offset for validators
     cur_row   DB 0                  ; chosen row    0..3
     cur_col   DB 0                  ; chosen column 0..4
     cur_idx   DW 0                  ; row-major Index 0..19
@@ -51,6 +52,8 @@ ENDM
     cur_fare  DW 0                  ; fare being processed
     page_cnt  DB 0                  ; rows printed on the current manifest page
     shown_cnt DW 0                  ; total manifest rows printed
+    reg_cnt   DW 0                  ; active Regular ticket count (Tier 1)
+    disc_cnt  DW 0                  ; active Student/Senior ticket count (Tier 2)
     inbuf     DB 40, 0, 41 DUP(0)   ; DOS buffered-input block (max 39 chars)
     name_tmp  DB 16 DUP('$')        ; validated name waiting to be stored
 
@@ -64,9 +67,9 @@ ENDM
                 DB ' [4] Search Reservation by Ticket ID',13,10
                 DB ' [5] View Daily Manifest & Summary',13,10
                 DB ' [6] Exit Program',13,10,'$'
-    MSG_CHOICE  DB ' Enter Choice: $'
+    MSG_CHOICE  DB 'Enter Choice: $'
 
-    MAP_TITLE   DB '        SCREEN / COACH SEAT MAP',13,10,'$'
+    MAP_TITLE   DB '          COACH SEAT MAP',13,10,'$'
     RES_TITLE   DB '       RESERVE SEAT & ISSUE TICKET',13,10,'$'
     CAN_TITLE   DB '       CANCEL RESERVATION & REFUND',13,10,'$'
     SRC_TITLE   DB '     SEARCH RESERVATION BY TICKET ID',13,10,'$'
@@ -88,27 +91,42 @@ ENDM
     MSG_ROW     DB 'Enter Row Letter (A-D): $'
     MSG_COL     DB 'Enter Seat Column (1-5): $'
     MSG_ID      DB 'Enter Ticket ID (1001-9999): $'
-    MSG_CAN_ID  DB 'Enter Ticket ID to Cancel (1001-9999): $'
+    MSG_CAN_ID   DB 'Enter Ticket ID to Cancel (1001-9999): $'
+    MSG_CAN_MODE DB 'Cancel by: [1] Ticket ID  [2] Seat (Row/Col)',13,10,'Enter Choice [1-2]: $'
+    MSG_CONFIRM  DB 'Confirm cancel? (Y/N): $'
     MSG_NAME    DB 'Enter Passenger Name (Max 16 chars): $'
-    MSG_TIER_A  DB 'Ticket Tier: 1 = Regular ($'
-    MSG_TIER_B  DB '), 2 = Student/Senior (25% OFF = $'
+    MSG_TIER_A  DB 'Ticket Tier: 1 = Regular (PHP $'
+    MSG_TIER_B  DB '), 2 = Student/Senior (25% OFF = PHP $'
     MSG_TIER_C  DB ')',13,10,'$'
     MSG_TIER    DB 'Select Ticket Tier [1-2]: $'
 
     ;------------------------ error / status messages -------------------------
-    MSG_INVALID  DB 'Invalid input please try again',13,10,'$'
-    ERR_SOLDOUT  DB '[ERR] SOLD OUT. All 20 seats are already reserved.',13,10,'$'
+    ERR_MENU     DB '[ERR] Invalid choice. Enter a number from 1 to 6 only.',13,10,'$'
+    ERR_ROW      DB '[ERR] Invalid row letter. Enter A, B, C, or D only.',13,10,'$'
+    ERR_COL      DB '[ERR] Invalid column. Enter a number from 1 to 5 only.',13,10,'$'
+    ERR_ID       DB '[ERR] Invalid Ticket ID. Enter 4 digits (1001-9999), no leading zeros.',13,10,'$'
+    ERR_TIER     DB '[ERR] Invalid tier. Enter 1 (Regular) or 2 (Student/Senior) only.',13,10,'$'
+    ERR_NAME_EMP DB '[ERR] Name cannot be empty. Enter 1 to 16 characters.',13,10,'$'
+    ERR_NAME_LEN DB '[ERR] Name is too long. Maximum is 16 characters.',13,10,'$'
+    ERR_NAME_CHR DB "[ERR] Invalid name. Start with a letter; use letters, space, '.', '-', or ''' only.",13,10,'$'
+    ERR_SOLDOUT  DB '[ERR] All 20 seats are reserved (sold out). Cancel a reservation first.',13,10,'$'
     ERR_TAKEN_A  DB '[ERR] Seat $'
-    ERR_TAKEN_B  DB ' is already reserved. Double-booking is not allowed.',13,10,'$'
-    ERR_DUPID    DB '[ERR] Ticket ID already in use. Enter a different ID.',13,10,'$'
-    ERR_NOTFOUND DB '[ERR] Ticket ID not found.',13,10,'$'
+    ERR_TAKEN_B  DB ' is already reserved. Please choose a vacant [O] seat.',13,10,'$'
+    ERR_DUPID    DB '[ERR] Ticket ID already in use. Enter a different ID (1001-9999).',13,10,'$'
+    ERR_NOTFOUND DB '[ERR] Ticket ID not found. Check Option [5] Daily Manifest and try again.',13,10,'$'
+    ERR_NO_RES   DB '[ERR] No active reservations to cancel.',13,10,'$'
+    ERR_CAN_MODE DB '[ERR] Invalid choice. Enter 1 (Ticket ID) or 2 (Seat) only.',13,10,'$'
+    ERR_VACANT_A DB '[ERR] Seat $'
+    ERR_VACANT_B DB ' is already vacant [O]. Nothing to cancel.',13,10,'$'
+    ERR_YN       DB '[ERR] Invalid input. Enter Y or N only.',13,10,'$'
+    MSG_ABORTED  DB '[OK] Cancellation aborted. Reservation kept.',13,10,'$'
     OK_RES_A     DB '[OK] Seat $'
     OK_RES_B     DB ' reserved successfully.',13,10,'$'
     MSG_FOUND_A  DB 'Found: $'
     MSG_FOUND_B  DB ' | Seat: $'
-    MSG_FOUND_C  DB ' | Fare Paid: $'
+    MSG_FOUND_C  DB ' | Fare Paid: PHP $'
     OK_CAN_A     DB '[OK] Reservation $'
-    OK_CAN_B     DB ' cancelled. Refunded: $'
+    OK_CAN_B     DB ' cancelled. Refunded: PHP $'
     OK_CAN_C     DB '. Seat $'
     OK_CAN_D     DB ' is now [O].',13,10,'$'
 
@@ -118,7 +136,8 @@ ENDM
     LBL_SEAT    DB 'Assigned Seat  : Row $'
     LBL_SEAT2   DB ' - Seat $'
     LBL_TIER    DB 'Ticket Tier    : $'
-    LBL_PAID    DB 'AMOUNT PAID    : $'
+    LBL_PAID    DB 'AMOUNT PAID    : PHP $'
+    LBL_PHP     DB 'PHP $'
     TIER1_TXT   DB 'Regular$'
     TIER2_TXT   DB 'Student/Senior (25% OFF)$'
 
@@ -130,7 +149,11 @@ ENDM
     MF_MORE     DB ' -- Press any key for the next page --$'
     MF_SUM1     DB ' Reserved Seats    : $'
     MF_SUM2     DB ' Occupancy         : $'
-    MF_SUM3     DB ' Total Net Revenue : $'
+    MF_SUM_REG  DB ' Regular Tickets   : $'
+    MF_SUM_DSC  DB ' Discount Tickets  : $'
+    MF_SUM_OFF  DB ' Total Discounts   : PHP $'
+    MF_SUM_GRS  DB ' Gross Revenue     : PHP $'
+    MF_SUM3     DB ' Total Net Revenue : PHP $'
     MF_OF20     DB ' / 20',13,10,'$'
     MSG_PCT     DB '%',13,10,'$'
 
@@ -157,6 +180,7 @@ menu_loop:
     call SHOW_MENU
     mov  num_min, 1              ; valid menu choices are 1..6
     mov  num_max, 6
+    mov  err_msg, offset ERR_MENU
     mov  dx, offset MSG_CHOICE
     call INPUT_NUM              ; AX = 1..6 (re-prompts until valid)
 
@@ -273,6 +297,14 @@ WAIT_KEY PROC
     SHOW MSG_PAUSE
     mov  ah, 07h                ; read a key, no echo
     int  21h
+    cmp  al, 0                  ; discard 2nd byte if extended key
+    je   wk_flush
+    cmp  al, 0E0h
+    jne  wk_done
+wk_flush:
+    mov  ah, 07h
+    int  21h
+wk_done:
     pop  ax
     ret
 WAIT_KEY ENDP
@@ -494,9 +526,7 @@ pa_done:
     ret
 PARSE_UINT ENDP
 
-;---- INPUT_NUM : prompt + read + validate a number --------------------------
-;      IN : DX = prompt offset,  num_min / num_max = inclusive valid range
-;      OUT: AX = valid number.  Loops (printing the error) until it is valid.
+; INPUT_NUM: DX = prompt, num_min..num_max = range, err_msg = error string, returns AX
 INPUT_NUM PROC
     push bx
     push dx
@@ -515,7 +545,10 @@ num_retry:
     pop  bx
     ret
 num_bad:
-    SHOW MSG_INVALID            ; "Invalid input please try again"
+    push dx
+    mov  dx, err_msg
+    call PRINT_STR
+    pop  dx
     jmp  num_retry               ; ask again
 INPUT_NUM ENDP
 
@@ -542,7 +575,7 @@ ir_conv:
     pop  si
     ret
 ir_bad:
-    SHOW MSG_INVALID
+    SHOW ERR_ROW
     jmp  ir_retry
 INPUT_ROW ENDP
 
@@ -558,7 +591,10 @@ nm_retry:
     call READ_LINE
     call CHECK_NAME             ; CF = 1 -> invalid
     jnc  nm_valid
-    SHOW MSG_INVALID
+    push dx
+    mov  dx, err_msg
+    call PRINT_STR
+    pop  dx
     jmp  nm_retry
 nm_valid:
     mov  di, offset name_tmp    ; blank the temp slot with '$'
@@ -587,16 +623,16 @@ CHECK_NAME PROC
     mov  cl, [si+1]
     xor  ch, ch                 ; CX = length typed
     cmp  cx, 0
-    je   ck_bad                 ; empty
+    je   ck_emp                 ; empty
     cmp  cx, NAME_LEN
-    ja   ck_bad                 ; longer than 16
+    ja   ck_len                 ; longer than 16
     add  si, 2
     mov  al, [si]
     or   al, 20h                ; fold A-Z onto a-z
     cmp  al, 'a'
-    jb   ck_bad                 ; first char must be a letter
+    jb   ck_chr                 ; first char must be a letter
     cmp  al, 'z'
-    ja   ck_bad
+    ja   ck_chr
 ck_scan:
     mov  al, [si]
     cmp  al, ' '
@@ -609,14 +645,22 @@ ck_scan:
     je   ck_next
     or   al, 20h                ; letters only from here on
     cmp  al, 'a'
-    jb   ck_bad                 ; digits, symbols, control chars -> invalid
+    jb   ck_chr                 ; digits, symbols, control chars -> invalid
     cmp  al, 'z'
-    ja   ck_bad
+    ja   ck_chr
 ck_next:
     inc  si
     loop ck_scan
     clc                         ; all characters acceptable
     jmp  ck_done
+ck_emp:
+    mov  err_msg, offset ERR_NAME_EMP
+    jmp  ck_bad
+ck_len:
+    mov  err_msg, offset ERR_NAME_LEN
+    jmp  ck_bad
+ck_chr:
+    mov  err_msg, offset ERR_NAME_CHR
 ck_bad:
     stc
 ck_done:
@@ -821,6 +865,7 @@ rs_room:
     mov  cur_row, al
     mov  num_min, 1              ; ---- 3) column 1..5 ----
     mov  num_max, COLS_N
+    mov  err_msg, offset ERR_COL
     mov  dx, offset MSG_COL
     call INPUT_NUM              ; AX = 1..5
     dec  al                     ; AL = 0..4 (0-based column)
@@ -847,6 +892,7 @@ rs_free:
 rs_ask_id:                      ; ---- 6) Ticket ID 1001-9999, must be unique ----
     mov  num_min, ID_MIN
     mov  num_max, ID_MAX
+    mov  err_msg, offset ERR_ID
     mov  dx, offset MSG_ID
     call INPUT_NUM
     mov  cur_id, ax
@@ -868,6 +914,7 @@ rs_id_ok:
     SHOW MSG_TIER_C
     mov  num_min, 1
     mov  num_max, 2
+    mov  err_msg, offset ERR_TIER
     mov  dx, offset MSG_TIER
     call INPUT_NUM
     mov  cur_tier, al
@@ -908,28 +955,77 @@ rs_id_ok:
 DO_RESERVE ENDP
 
 ;------------------------------------------------------------------------------
-;  [3] DO_CANCEL : cancel a reservation by Ticket ID and refund the fare
+;  [3] DO_CANCEL : cancel a reservation (by Ticket ID or Seat) and refund fare
 ;------------------------------------------------------------------------------
 DO_CANCEL PROC
     call CLEAR_SCREEN
     SHOW LINE_EQ
     SHOW CAN_TITLE
     SHOW LINE_EQ
-    mov  num_min, ID_MIN
+
+    cmp  RESERVED_COUNT, 0      ; check if any reservations exist
+    jne  cn_has_res
+    SHOW ERR_NO_RES
+    ret
+cn_has_res:
+    mov  num_min, 1             ; choose cancel mode: 1=ID, 2=Seat
+    mov  num_max, 2
+    mov  err_msg, offset ERR_CAN_MODE
+    mov  dx, offset MSG_CAN_MODE
+    call INPUT_NUM              ; AX = 1 or 2
+    cmp  ax, 1
+    jne  cn_by_seat
+
+    mov  num_min, ID_MIN        ; ---- mode 1: cancel by Ticket ID ----
     mov  num_max, ID_MAX
+    mov  err_msg, offset ERR_ID
     mov  dx, offset MSG_CAN_ID
     call INPUT_NUM
     mov  cur_id, ax
     call FIND_TICKET            ; CF = 0 -> DI = Index
-    jnc  cn_found
+    jnc  cn_id_ok
     SHOW ERR_NOTFOUND
     ret
-cn_found:
+cn_id_ok:
     mov  cur_idx, di
-    mov  bx, di
+    jmp  cn_found
+
+cn_by_seat:                     ; ---- mode 2: cancel by Seat (Row/Col) ----
+    call INPUT_ROW              ; AL = 0..3
+    mov  cur_row, al
+    mov  num_min, 1
+    mov  num_max, COLS_N
+    mov  err_msg, offset ERR_COL
+    mov  dx, offset MSG_COL
+    call INPUT_NUM              ; AX = 1..5
+    dec  al                     ; AL = 0..4 (0-based column)
+    mov  cur_col, al
+
+    mov  al, cur_row            ; Index = (Row * 5) + Col
+    mov  bl, COLS_N
+    mul  bl                     ; AX = Row * 5
+    add  al, cur_col            ; + Col (max 19: no carry into AH)
+    xor  ah, ah
+    mov  cur_idx, ax
+
+    mov  bx, ax
+    shl  bx, 1                  ; BX = Index * 2
+    mov  ax, SEAT_TICKETS[bx]
+    or   ax, ax                 ; 0 = vacant
+    jnz  cn_seat_ok
+    SHOW ERR_VACANT_A
+    mov  ax, cur_idx
+    call PRINT_SEAT_CODE
+    SHOW ERR_VACANT_B
+    ret
+cn_seat_ok:
+    mov  cur_id, ax             ; save Ticket ID for confirmation message
+
+cn_found:                       ; display found reservation
+    mov  bx, cur_idx
     shl  bx, 1                  ; BX = Index * 2
 
-    SHOW MSG_FOUND_A            ; "Found: <name> | Seat: B3 | Fare Paid: 400"
+    SHOW MSG_FOUND_A            ; "Found: <name> | Seat: B3 | Fare Paid: PHP 400"
     call NAME_PTR
     call PRINT_NAME
     SHOW MSG_FOUND_B
@@ -941,6 +1037,33 @@ cn_found:
     call PRINT_UINT
     call NEWLINE
 
+cn_confirm:                     ; confirm cancellation
+    SHOW MSG_CONFIRM
+    call READ_LINE
+    mov  si, offset inbuf
+    cmp  byte ptr [si+1], 1
+    jne  cn_yn_bad              ; require 1 character
+    mov  al, [si+2]
+    cmp  al, 'a'
+    jb   cn_yn_chk
+    cmp  al, 'z'
+    ja   cn_yn_chk
+    sub  al, 20h                ; lowercase -> uppercase
+cn_yn_chk:
+    cmp  al, 'Y'
+    je   cn_do_cancel
+    cmp  al, 'N'
+    je   cn_abort
+cn_yn_bad:
+    SHOW ERR_YN
+    jmp  cn_confirm
+cn_abort:
+    SHOW MSG_ABORTED
+    ret
+
+cn_do_cancel:
+    mov  bx, cur_idx            ; BX = Index * 2
+    shl  bx, 1
     mov  ax, cur_fare
     sub  TOTAL_REVENUE, ax      ; deduct the refunded fare
     xor  ax, ax
@@ -979,6 +1102,7 @@ DO_SEARCH PROC
     SHOW LINE_EQ
     mov  num_min, ID_MIN
     mov  num_max, ID_MAX
+    mov  err_msg, offset ERR_ID
     mov  dx, offset MSG_ID
     call INPUT_NUM
     call FIND_TICKET
@@ -996,13 +1120,13 @@ sr_found:
 DO_SEARCH ENDP
 
 ;------------------------------------------------------------------------------
-;  [5] DO_MANIFEST : table of all reserved seats + occupancy % + net revenue
+; [5] DO_MANIFEST: displays reserved seats and daily sales summary
 ;------------------------------------------------------------------------------
 MANIFEST_BANNER PROC            ; banner + column header (repeated on each page)
     call CLEAR_SCREEN
-    SHOW LINE_EQ
+    SHOW MF_EQ
     SHOW MAN_TITLE
-    SHOW LINE_EQ
+    SHOW MF_EQ
     SHOW MF_HDR
     SHOW MF_DASH
     ret
@@ -1029,6 +1153,7 @@ PRINT_MANIFEST_ROW PROC         ; prints the row for seat cur_idx
     call PRINT_NAME_PAD         ; name padded to 16
     mov  cx, 2
     call SPACES
+    SHOW LBL_PHP                ; "PHP "
     mov  bx, cur_idx
     shl  bx, 1
     mov  ax, SEAT_FARE[bx]
@@ -1051,6 +1176,14 @@ MANIFEST_PAGE_CHECK PROC        ; after a full page, pause and start a new one
     SHOW MF_MORE
     mov  ah, 07h                ; read a key, no echo
     int  21h                    ; wait for a key
+    cmp  al, 0                  ; discard 2nd byte if extended key
+    je   mp_flush
+    cmp  al, 0E0h
+    jne  mp_after_key
+mp_flush:
+    mov  ah, 07h
+    int  21h
+mp_after_key:
     call MANIFEST_BANNER        ; fresh screen with the header again
     mov  page_cnt, 0
 mp_done:
@@ -1064,6 +1197,8 @@ DO_MANIFEST PROC
     mov  shown_cnt, ax
     mov  cur_idx, ax            ; cur_idx = loop variable 0..19
     mov  page_cnt, al
+    mov  reg_cnt, ax
+    mov  disc_cnt, ax
     mov  ax, RESERVED_COUNT
     or   ax, ax
     jnz  mf_scan
@@ -1075,6 +1210,17 @@ mf_scan:
     mov  ax, SEAT_TICKETS[bx]
     or   ax, ax
     jz   mf_next                ; vacant seat -> skip
+    mov  bx, cur_idx
+    mov  al, SEAT_TIER[bx]
+    cmp  al, 1
+    jne  mf_chk_dsc
+    inc  reg_cnt
+    jmp  mf_show_row
+mf_chk_dsc:
+    cmp  al, 2
+    jne  mf_show_row
+    inc  disc_cnt
+mf_show_row:
     call PRINT_MANIFEST_ROW
     inc  shown_cnt
     inc  page_cnt
@@ -1097,6 +1243,29 @@ mf_summary:
     div  bx                     ; AX = percentage
     call PRINT_UINT
     SHOW MSG_PCT
+    SHOW MF_SUM_REG
+    mov  ax, reg_cnt
+    call PRINT_UINT
+    call NEWLINE
+    SHOW MF_SUM_DSC
+    mov  ax, disc_cnt
+    call PRINT_UINT
+    call NEWLINE
+    SHOW MF_SUM_OFF             ; Total Discounts = disc_cnt * (BASE_PRICE / 4)
+    mov  ax, BASE_PRICE
+    mov  dx, ax
+    mov  cl, 2
+    shr  dx, cl                 ; DX = BASE_PRICE / 4 (discount per ticket)
+    mov  ax, disc_cnt
+    mul  dx                     ; DX:AX = disc_cnt * (BASE_PRICE / 4)
+    call PRINT_UINT
+    call NEWLINE
+    SHOW MF_SUM_GRS             ; Gross Revenue = RESERVED_COUNT * BASE_PRICE
+    mov  ax, RESERVED_COUNT
+    mov  bx, BASE_PRICE
+    mul  bx                     ; DX:AX = RESERVED_COUNT * BASE_PRICE
+    call PRINT_UINT
+    call NEWLINE
     SHOW MF_SUM3
     mov  ax, TOTAL_REVENUE
     call PRINT_UINT
